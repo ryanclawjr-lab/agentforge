@@ -523,7 +523,7 @@ function Gallery() {
 export default function Home() {
   const [view, setView] = useState<'builder' | 'marketplace' | 'gallery'>('builder');
   const [showChat, setShowChat] = useState(false);
-  const { nodes, addNode, selectNode, selectedNode, clearCanvas } = useSwarmStore();
+  const { nodes, addNode, clearCanvas } = useSwarmStore();
   
   // Export function
   const handleExport = () => {
