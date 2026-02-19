@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Plus, Trash2, Download, Bot, Users, Code, Shield,
   MessageSquare, Star, Layout, X, Zap, GripVertical,
-  ChevronRight, Search, Filter
+  ChevronRight, Search, Filter, Play, Loader2
 } from 'lucide-react';
 import { useSwarmStore, AgentType, AgentNode } from '@/store/swarm-store';
 
@@ -18,67 +18,54 @@ const agentConfig: Record<AgentType, { icon: React.ReactNode; color: string; bg:
   custom: { icon: <Bot size={18} />, color: '#f59e0b', bg: 'from-amber-500/20 to-amber-600/10', border: 'border-amber-500/50' },
 };
 
-// Agent Node Card
-function AgentNodeCard({ 
-  node, 
-  onSelect,
-  selected 
-}: { 
-  node: AgentNode; 
-  onSelect: () => void;
-  selected: boolean;
+// Simple canvas - grid of agent cards
+function Canvas({ nodes, selectedNode, onSelect }: { 
+  nodes: AgentNode[]; 
+  selectedNode: string | null; 
+  onSelect: (id: string) => void;
 }) {
-  const config = agentConfig[node.type];
-  
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, scale: 0.8 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{ scale: 1.02 }}
-      onClick={onSelect}
-      className={`glass p-4 min-w-[200px] cursor-pointer border-2 transition-all ${
-        selected ? 'border-accent-cyan glow-cyan' : 'border-white/10 hover:border-white/30'
-      } bg-gradient-to-br ${config.bg}`}
-    >
-      <div className="flex items-center gap-3">
-        <GripVertical size={16} className="text-text-tertiary cursor-grab" />
-        <span style={{ color: config.color }}>{config.icon}</span>
-        <div>
-          <div className="text-text-primary font-medium text-sm">{node.name}</div>
-          <div className="text-text-secondary text-xs">{node.role}</div>
-        </div>
+    <div className="flex-1 relative overflow-auto bg-bg-primary" 
+      style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.05) 1px, transparent 0)', backgroundSize: '24px 24px' }}>
+      <div className="absolute inset-0 p-8 flex flex-wrap gap-4 content-start">
+        <AnimatePresence>
+          {nodes.map((node) => (
+            <motion.div
+              key={node.id}
+              layout
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+              whileHover={{ scale: 1.02 }}
+              onClick={() => onSelect(node.id)}
+              className={`glass p-4 min-w-[200px] cursor-pointer border-2 transition-all ${
+                selectedNode === node.id 
+                  ? 'border-accent-cyan glow-cyan' 
+                  : `${agentConfig[node.type].border} hover:border-white/30`
+              } bg-gradient-to-br ${agentConfig[node.type].bg}`}
+            >
+              <div className="flex items-center gap-3">
+                <GripVertical size={16} className="text-text-tertiary cursor-grab" />
+                <span style={{ color: agentConfig[node.type].color }}>{agentConfig[node.type].icon}</span>
+                <div>
+                  <div className="text-text-primary font-medium text-sm">{node.name}</div>
+                  <div className="text-text-secondary text-xs">{node.role}</div>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
-    </motion.div>
-  );
-}
-
-// Connection Line component
-function ConnectionLines({ nodes }: { nodes: AgentNode[] }) {
-  if (nodes.length < 2) return null;
-  
-  return (
-    <svg className="absolute inset-0 pointer-events-none w-full h-full" style={{ zIndex: 0 }}>
-      <defs>
-        <linearGradient id="lineGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#00d4ff" stopOpacity="0.5" />
-          <stop offset="100%" stopColor="#a855f7" stopOpacity="0.5" />
-        </linearGradient>
-      </defs>
-      {nodes.slice(0, -1).map((_, i) => (
-        <line
-          key={i}
-          x1={`${(i + 0.5) * (100 / (nodes.length - 1))}%`}
-          y1="50%"
-          x2={`${(i + 1.5) * (100 / (nodes.length - 1))}%`}
-          y2="50%"
-          stroke="url(#lineGradient)"
-          strokeWidth="2"
-          strokeDasharray="8,4"
-        />
-      ))}
-    </svg>
+      
+      {nodes.length === 0 && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="text-center">
+            <Bot size={48} className="text-text-tertiary mx-auto mb-4" />
+            <p className="text-text-secondary">Click agents from the sidebar to build your swarm</p>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -240,24 +227,33 @@ function PropertiesPanel() {
   );
 }
 
-// Chat Panel
+// Chat Panel with OpenClaw demo
 function ChatPanel({ onClose }: { onClose: () => void }) {
-  const [messages, setMessages] = useState<{ role: string; content: string }[]>([
-    { role: 'system', content: '🤖 Connected to AgentForge Demo. Type a message to test your swarm.' },
+  const [messages, setMessages] = useState<{ role: string; content: string; agent?: string }[]>([
+    { role: 'system', content: '🤖 Connected to OpenClaw gateway. Type a message to test your swarm.' },
   ]);
   const [input, setInput] = useState('');
-  const messagesEnd = useRef<HTMLDivElement>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const { nodes } = useSwarmStore();
   
-  const sendMessage = () => {
-    if (!input.trim()) return;
-    setMessages([...messages, { role: 'user', content: input }]);
-    setTimeout(() => {
-      setMessages(prev => [...prev, { 
-        role: 'agent', 
-        content: `⚡ Processing: "${input}"\n\n🧠 Coordinator delegating to specialists...\n\n✅ Response ready. Connect to OpenClaw gateway for live execution.` 
-      }]);
-    }, 800);
+  const sendMessage = async () => {
+    if (!input.trim() || isLoading) return;
+    
+    const userMessage = input;
+    setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
     setInput('');
+    setIsLoading(true);
+    
+    // Demo response - in production, this would connect to OpenClaw API
+    setTimeout(() => {
+      const coordinator = nodes.find(n => n.type === 'coordinator');
+      const response = coordinator 
+        ? `🧠 Coordinator: "${userMessage}"\n\n✅ Delegating to specialists...\n\n💬 Response ready. Add your OpenClaw API key for live execution.`
+        : `⚠️ No coordinator found. Add a Coordinator agent to enable swarm functionality.`;
+      
+      setMessages(prev => [...prev, { role: 'agent', content: response, agent: 'Coordinator' }]);
+      setIsLoading(false);
+    }, 1500);
   };
   
   return (
@@ -269,7 +265,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
     >
       <div className="p-4 border-b border-white/10 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <MessageSquare size={18} className="text-accent-cyan" />
+          <div className="w-2 h-2 rounded-full bg-accent-green animate-pulse" />
           <span className="text-text-primary font-medium">Live Demo</span>
         </div>
         <button onClick={onClose} className="text-text-secondary hover:text-text-primary">
@@ -280,18 +276,21 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {messages.map((msg, i) => (
           <div key={i} className={`text-sm ${msg.role === 'user' ? 'text-right' : 'text-left'}`}>
+            {msg.agent && <div className="text-xs text-text-tertiary mb-1">{msg.agent}</div>}
             <span className={`inline-block px-3 py-2 rounded-lg whitespace-pre-line ${
-              msg.role === 'user' 
-                ? 'bg-accent-cyan/20 text-accent-cyan' 
-                : msg.role === 'system'
-                ? 'bg-amber-500/20 text-amber-400 text-xs'
-                : 'bg-bg-tertiary text-text-primary'
+              msg.role === 'user' ? 'bg-accent-cyan/20 text-accent-cyan' : 
+              msg.role === 'system' ? 'bg-amber-500/20 text-amber-400 text-xs' : 'bg-bg-tertiary text-text-primary'
             }`}>
               {msg.content}
             </span>
           </div>
         ))}
-        <div ref={messagesEnd} />
+        {isLoading && (
+          <div className="flex items-center gap-2 text-text-secondary">
+            <Loader2 size={16} className="animate-spin" />
+            <span className="text-sm">Processing...</span>
+          </div>
+        )}
       </div>
       
       <div className="p-4 border-t border-white/10">
@@ -302,13 +301,15 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
             placeholder="Type a message..."
-            className="flex-1 bg-bg-tertiary border border-white/10 rounded-lg px-3 py-2 text-text-primary text-sm focus:border-accent-cyan focus:outline-none"
+            disabled={isLoading}
+            className="flex-1 bg-bg-tertiary border border-white/10 rounded-lg px-3 py-2 text-text-primary text-sm focus:border-accent-cyan focus:outline-none disabled:opacity-50"
           />
           <motion.button
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
             onClick={sendMessage}
-            className="p-2 bg-accent-cyan text-bg-primary rounded-lg"
+            disabled={isLoading}
+            className="p-2 bg-accent-cyan text-bg-primary rounded-lg disabled:opacity-50"
           >
             <ChevronRight size={18} />
           </motion.button>
@@ -335,10 +336,7 @@ function Navbar() {
         <NavLink icon={<Star size={16} />} label="Gallery" />
       </div>
       
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        className="px-4 py-2 bg-accent-cyan/20 text-accent-cyan rounded-lg text-sm border border-accent-cyan/30"
-      >
+      <motion.button whileHover={{ scale: 1.05 }} className="px-4 py-2 bg-accent-cyan/20 text-accent-cyan rounded-lg text-sm border border-accent-cyan/30">
         Connect Wallet
       </motion.button>
     </nav>
@@ -356,35 +354,60 @@ function NavLink({ icon, label, active }: { icon: React.ReactNode; label: string
   );
 }
 
-// Canvas
-function Canvas() {
-  const { nodes, selectedNode, selectNode } = useSwarmStore();
+// Builder
+function Builder() {
+  const { nodes, addNode, selectNode, selectedNode, clearCanvas } = useSwarmStore();
+  const [showChat, setShowChat] = useState(false);
+  
+  // Simple JSON export (no zip for simplicity)
+  const handleExport = () => {
+    const exportData = {
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      agents: nodes.map(n => ({
+        name: n.name,
+        type: n.type,
+        role: n.role,
+        instructions: n.instructions,
+        tools: n.tools,
+      })),
+    };
+    
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'agentforge-swarm.json';
+    a.click();
+  };
   
   return (
-    <div className="flex-1 relative overflow-hidden bg-bg-primary" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.05) 1px, transparent 0)', backgroundSize: '24px 24px' }}>
-      <ConnectionLines nodes={nodes} />
+    <div className="flex-1 flex overflow-hidden">
+      <Sidebar onAddNode={addNode} />
+      <Canvas nodes={nodes} selectedNode={selectedNode} onSelect={selectNode} />
+      <PropertiesPanel />
       
-      <div className="absolute inset-0 p-8 flex flex-wrap gap-4 content-start">
-        <AnimatePresence>
-          {nodes.map((node) => (
-            <AgentNodeCard
-              key={node.id}
-              node={node}
-              selected={selectedNode === node.id}
-              onSelect={() => selectNode(node.id)}
-            />
-          ))}
-        </AnimatePresence>
+      <AnimatePresence>
+        {showChat && <ChatPanel onClose={() => setShowChat(false)} />}
+      </AnimatePresence>
+      
+      {/* Toolbar overlay */}
+      <div className="absolute top-4 right-72 flex gap-2 z-10">
+        <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+          onClick={() => setShowChat(!showChat)}
+          className="px-4 py-2 glass text-text-primary text-sm flex items-center gap-2 hover:bg-white/5"
+        >
+          <Play size={16} className="text-accent-cyan" />
+          Test
+        </motion.button>
+        <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+          onClick={handleExport}
+          className="px-4 py-2 glass text-text-primary text-sm flex items-center gap-2 hover:bg-white/5"
+        >
+          <Download size={16} />
+          Export
+        </motion.button>
       </div>
-      
-      {nodes.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-center">
-            <Bot size={48} className="text-text-tertiary mx-auto mb-4" />
-            <p className="text-text-secondary">Click agents from the sidebar to add them to your swarm</p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -396,8 +419,6 @@ function Marketplace() {
     { name: 'Research Agent', tasks: 892, success: 91, cost: '$0.015/1k', rating: 4.6, installs: '1.8k' },
     { name: 'Security Auditor', tasks: 456, success: 97, cost: '$0.03/1k', rating: 4.9, installs: '890' },
     { name: 'Full Stack Team', tasks: 234, success: 89, cost: '$0.05/1k', rating: 4.7, installs: '567' },
-    { name: 'Data Analyst', tasks: 678, success: 92, cost: '$0.025/1k', rating: 4.5, installs: '1.2k' },
-    { name: 'DevOps Agent', tasks: 345, success: 95, cost: '$0.035/1k', rating: 4.8, installs: '720' },
   ];
   
   return (
@@ -407,24 +428,18 @@ function Marketplace() {
         <div className="flex gap-2">
           <div className="relative">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
-            <input
-              type="text"
-              placeholder="Search agents..."
-              className="pl-10 pr-4 py-2 bg-bg-secondary border border-white/10 rounded-lg text-text-primary text-sm focus:border-accent-cyan focus:outline-none"
-            />
+            <input type="text" placeholder="Search agents..."
+              className="pl-10 pr-4 py-2 bg-bg-secondary border border-white/10 rounded-lg text-text-primary text-sm focus:border-accent-cyan focus:outline-none" />
           </div>
           <button className="px-4 py-2 bg-bg-secondary border border-white/10 rounded-lg text-text-secondary text-sm flex items-center gap-2">
-            <Filter size={16} />
-            Filter
+            <Filter size={16} /> Filter
           </button>
         </div>
       </div>
       
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {listings.map((item, i) => (
-          <motion.div
-            key={i}
-            whileHover={{ scale: 1.02, y: -4 }}
+          <motion.div key={i} whileHover={{ scale: 1.02, y: -4 }}
             className="glass p-5 border border-white/10 hover:border-accent-purple/50 transition-all cursor-pointer"
           >
             <div className="flex items-start justify-between mb-3">
@@ -456,12 +471,10 @@ function Marketplace() {
               </div>
             </div>
             
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="w-full py-2 bg-accent-cyan/20 text-accent-cyan rounded-lg text-sm border border-accent-cyan/30 hover:bg-accent-cyan/30 transition-colors"
+            <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+              className="w-full py-2 bg-accent-cyan/20 text-accent-cyan rounded-lg text-sm border border-accent-cyan/30 hover:bg-accent-cyan/30"
             >
-              Install
+              Try Now
             </motion.button>
           </motion.div>
         ))}
@@ -476,9 +489,6 @@ function Gallery() {
     { name: 'Dev Team', desc: 'Full development team with code review', agents: 3, color: 'from-green-500/30 to-cyan-500/30' },
     { name: 'Data Analyst', desc: 'Research and analysis swarm', agents: 2, color: 'from-cyan-500/30 to-purple-500/30' },
     { name: 'Security Ops', desc: 'Monitoring and threat detection', agents: 2, color: 'from-red-500/30 to-amber-500/30' },
-    { name: 'Creative Studio', desc: 'Content generation and design', agents: 3, color: 'from-pink-500/30 to-purple-500/30' },
-    { name: 'Research Lab', desc: 'Deep research and analysis', agents: 2, color: 'from-cyan-500/30 to-blue-500/30' },
-    { name: 'Trading Bot', desc: 'Automated DeFi operations', agents: 3, color: 'from-accent-green/30 to-cyan-500/30' },
   ];
   
   return (
@@ -490,11 +500,9 @@ function Gallery() {
         </button>
       </div>
       
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {templates.map((item, i) => (
-          <motion.div
-            key={i}
-            whileHover={{ scale: 1.02, y: -4 }}
+          <motion.div key={i} whileHover={{ scale: 1.02, y: -4 }}
             className="glass p-4 border border-white/10 hover:border-accent-cyan/50 transition-all cursor-pointer"
           >
             <div className={`h-28 rounded-lg mb-4 bg-gradient-to-br ${item.color} flex items-center justify-center`}>
@@ -504,9 +512,7 @@ function Gallery() {
             <p className="text-text-secondary text-sm mb-3">{item.desc}</p>
             <div className="flex items-center justify-between">
               <span className="text-text-secondary text-xs">{item.agents} agents</span>
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
+              <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
                 className="px-3 py-1 bg-accent-cyan/20 text-accent-cyan rounded text-xs border border-accent-cyan/30"
               >
                 Remix
@@ -522,55 +528,20 @@ function Gallery() {
 // Main Page
 export default function Home() {
   const [view, setView] = useState<'builder' | 'marketplace' | 'gallery'>('builder');
-  const [showChat, setShowChat] = useState(false);
-  const { nodes, addNode, clearCanvas } = useSwarmStore();
-  
-  // Export function
-  const handleExport = () => {
-    const exportData = {
-      version: '1.0',
-      exportedAt: new Date().toISOString(),
-      nodes: nodes.map(n => ({
-        name: n.name,
-        type: n.type,
-        role: n.role,
-        instructions: n.instructions,
-        tools: n.tools,
-      })),
-    };
-    
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'agentforge-swarm.json';
-    a.click();
-  };
+  const { nodes, clearCanvas } = useSwarmStore();
   
   return (
     <div className="h-screen flex flex-col bg-bg-primary overflow-hidden">
       <Navbar />
       
-      <div className="flex-1 flex overflow-hidden">
-        {view === 'builder' && <Sidebar onAddNode={addNode} />}
-        
-        {view === 'builder' ? (
-          <>
-            <Canvas />
-            <PropertiesPanel />
-          </>
-        ) : view === 'marketplace' ? (
-          <Marketplace />
-        ) : (
-          <Gallery />
-        )}
-        
-        <AnimatePresence>
-          {showChat && view === 'builder' && <ChatPanel onClose={() => setShowChat(false)} />}
-        </AnimatePresence>
-      </div>
+      {view === 'builder' ? (
+        <Builder />
+      ) : view === 'marketplace' ? (
+        <Marketplace />
+      ) : (
+        <Gallery />
+      )}
       
-      {/* Builder Toolbar */}
       {view === 'builder' && (
         <div className="h-12 glass border-t border-white/10 flex items-center justify-between px-4">
           <div className="flex items-center gap-2 text-text-secondary text-sm">
@@ -578,53 +549,26 @@ export default function Home() {
             <span className="text-white/20">|</span>
             <span>Swarm ready</span>
           </div>
-          
-          <div className="flex gap-2">
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={clearCanvas}
-              className="px-3 py-1.5 text-text-secondary text-sm hover:text-text-primary transition-colors"
-            >
-              Clear
-            </motion.button>
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setShowChat(!showChat)}
-              className="px-3 py-1.5 glass text-text-primary text-sm flex items-center gap-2 hover:bg-white/5"
-            >
-              <MessageSquare size={14} className="text-accent-cyan" />
-              Test
-            </motion.button>
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={handleExport}
-              className="px-3 py-1.5 glass text-text-primary text-sm flex items-center gap-2 hover:bg-white/5"
-            >
-              <Download size={14} />
-              Export
-            </motion.button>
-          </div>
+          <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+            onClick={clearCanvas}
+            className="px-3 py-1.5 text-text-secondary text-sm hover:text-text-primary"
+          >
+            Clear
+          </motion.button>
         </div>
       )}
       
-      {/* Mobile Bottom Nav */}
       <div className="md:hidden h-14 glass border-t border-white/10 flex items-center justify-around">
-        <MobileNavButton icon={<Layout size={20} />} label="Builder" active={view === 'builder'} onClick={() => setView('builder')} />
-        <MobileNavButton icon={<Users size={20} />} label="Market" active={view === 'marketplace'} onClick={() => setView('marketplace')} />
-        <MobileNavButton icon={<Star size={20} />} label="Gallery" active={view === 'gallery'} onClick={() => setView('gallery')} />
+        <button onClick={() => setView('builder')} className={`flex flex-col items-center gap-1 ${view === 'builder' ? 'text-accent-cyan' : 'text-text-secondary'}`}>
+          <Layout size={20} /><span className="text-xs">Builder</span>
+        </button>
+        <button onClick={() => setView('marketplace')} className={`flex flex-col items-center gap-1 ${view === 'marketplace' ? 'text-accent-cyan' : 'text-text-secondary'}`}>
+          <Users size={20} /><span className="text-xs">Market</span>
+        </button>
+        <button onClick={() => setView('gallery')} className={`flex flex-col items-center gap-1 ${view === 'gallery' ? 'text-accent-cyan' : 'text-text-secondary'}`}>
+          <Star size={20} /><span className="text-xs">Gallery</span>
+        </button>
       </div>
     </div>
-  );
-}
-
-function MobileNavButton({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className={`flex flex-col items-center gap-1 ${active ? 'text-accent-cyan' : 'text-text-secondary'}`}>
-      {icon}
-      <span className="text-xs">{label}</span>
-    </button>
   );
 }
